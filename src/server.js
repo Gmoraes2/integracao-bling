@@ -1,13 +1,22 @@
 "use strict";
 require("dotenv").config();
 const crypto = require("node:crypto"),
-  express = require("express");
+  express = require("express"),
+  path = require("node:path");
 const auth = require("./services/blingAuth");
+const uiAuth = require("./services/uiAuth");
 const integration = require("./services/integracao");
 const { startWorker, stopWorker } = require("./queue/worker");
 const { startTrackingCron, stopTrackingCron } = require("./jobs/trackingCron");
 const app = express();
 app.disable("x-powered-by");
+app.use((_req, res, next) => {
+  res.set("X-Content-Type-Options", "nosniff");
+  res.set("Referrer-Policy", "no-referrer");
+  res.set("X-Frame-Options", "DENY");
+  next();
+});
+app.use("/public", express.static(path.join(__dirname, "..", "public"), { index: false, fallthrough: true }));
 function verifyBlingSignature(raw, signature) {
   const secret = process.env.BLING_CLIENT_SECRET;
   if (!secret || !signature || !signature.startsWith("sha256=")) return false;
@@ -35,19 +44,38 @@ function requireInternalKey(req, res, next) {
   return next();
 }
 app.get("/healthz", (_req, res) => res.json({ status: "ok" }));
+app.get("/cotacao", (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+  return res.sendFile(path.join(__dirname, "..", "public", "index.html"));
+});
+app.get("/api/ui/session", uiAuth.requireUiSession, (_req, res) => res.json({ authenticated: true }));
+app.post("/api/ui/session/logout", uiAuth.requireSameOrigin, uiAuth.requireUiSession, (req, res) => uiAuth.clearSession(req, res));
 app.get("/auth/bling", (_req, res, next) => {
   try {
+    const state = auth.createAuthorizationState();
+    let callbackHost = null;
+    try { callbackHost = new URL(process.env.BLING_REDIRECT_URI).host; } catch (_) { /* validated while building the URL */ }
+    console.info("Autorização OAuth do Bling iniciada", { callbackHost, stateTtlMinutes: 10 });
     return res.redirect(
       302,
-      auth.buildAuthorizationUrl(auth.createAuthorizationState()),
+      auth.buildAuthorizationUrl(state),
     );
   } catch (error) {
     return next(error);
   }
 });
 app.get("/oauth/bling/callback", async (req, res) => {
-  if (!auth.consumeAuthorizationState(String(req.query.state || "")))
+  const state = String(req.query.state || ""),
+    stateStatus = auth.authorizationStateStatus(state);
+  if (!auth.consumeAuthorizationState(state)) {
+    console.warn("Callback OAuth do Bling rejeitado", {
+      stateStatus,
+      codePresent: Boolean(req.query.code),
+      callbackHost: req.get("host") || null,
+    });
     return res.status(400).send("State OAuth inválido ou expirado.");
+  }
   if (req.query.error)
     return res.status(400).send("Autorização do Bling não concluída.");
   try {
@@ -90,6 +118,36 @@ app.post(
   },
 );
 app.use(express.json({ limit: "256kb", strict: true }));
+app.post("/api/ui/session", (req, res) => uiAuth.createSession(req, res));
+app.get("/api/ui/orders/by-number/:number/draft", uiAuth.requireUiSession, async (req, res) => {
+  const number = String(req.params.number || "");
+  if (!/^\d+$/.test(number)) return res.status(400).json({ error: "Número da venda inválido." });
+  try {
+    res.set("Cache-Control", "no-store");
+    return res.json(await integration.getFreightQuoteDraftByOrderNumber(number));
+  } catch (error) {
+    return quoteError(res, error);
+  }
+});
+app.post("/api/ui/orders/by-number/:number/quote", uiAuth.requireSameOrigin, uiAuth.requireUiSession, async (req, res) => {
+  const number = String(req.params.number || "");
+  if (!/^\d+$/.test(number)) return res.status(400).json({ error: "Número da venda inválido." });
+  try {
+    return res.status(201).json(await integration.requestFreightQuoteByOrderNumber(number, req.body));
+  } catch (error) {
+    return quoteError(res, error);
+  }
+});
+app.post("/api/ui/orders/by-number/:number/quote/:quoteId/apply", uiAuth.requireSameOrigin, uiAuth.requireUiSession, async (req, res) => {
+  const number = String(req.params.number || ""), quoteId = String(req.params.quoteId || "");
+  if (!/^\d+$/.test(number)) return res.status(400).json({ error: "Número da venda inválido." });
+  if (!/^[A-Za-z0-9_-]{32}$/.test(quoteId)) return res.status(400).json({ error: "ID de cotação inválido." });
+  try {
+    return res.json(await integration.applyFreightQuoteByOrderNumber(number, quoteId));
+  } catch (error) {
+    return quoteError(res, error);
+  }
+});
 function quoteError(res, error) {
   const status =
     error && error.name === "ValidationError"

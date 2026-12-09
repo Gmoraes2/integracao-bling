@@ -121,6 +121,13 @@ function consumeAuthorizationState(state) {
   const hash = crypto.createHash("sha256").update(state).digest("hex");
   return statements.consumeState.run(hash, Date.now()).changes === 1;
 }
+function authorizationStateStatus(state) {
+  if (!state || typeof state !== "string") return "missing";
+  const hash = crypto.createHash("sha256").update(state).digest("hex"),
+    row = statements.getState.get(hash);
+  if (!row) return "not_found_or_already_used";
+  return row.expiresAt > Date.now() ? "pending" : "expired";
+}
 function buildAuthorizationUrl(state) {
   const { clientId } = credentials(),
     redirectUri = process.env.BLING_REDIRECT_URI;
@@ -136,6 +143,7 @@ module.exports = {
   buildAuthorizationUrl,
   createAuthorizationState,
   consumeAuthorizationState,
+  authorizationStateStatus,
   exchangeAuthorizationCode,
   getAccessToken,
 };

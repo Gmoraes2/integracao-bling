@@ -8,6 +8,7 @@ RUN apt-get update \
     && apt-get purge -y --auto-remove python3 make g++ \
     && rm -rf /var/lib/apt/lists/*
 COPY --chown=node:node src ./src
+COPY --chown=node:node public ./public
 RUN mkdir -p /app/data && chown -R node:node /app/data
 USER node
 EXPOSE 3000

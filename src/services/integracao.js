@@ -60,7 +60,7 @@ function productDimensions(p) {
 function itemProductId(item) {
   return (item.produto && item.produto.id) || item.idProduto || item.produtoId;
 }
-function postalCode(order, contact) {
+function postalCode(order, contact, useConfiguredFallback = true) {
   const addresses = [
     order.transporte && order.transporte.enderecoEntrega,
     order.enderecoEntrega,
@@ -84,7 +84,7 @@ function postalCode(order, contact) {
       if (cep) return cep;
     }
   }
-  return process.env.BRASPRESS_CEP_DESTINO || "";
+  return useConfiguredFallback ? process.env.BRASPRESS_CEP_DESTINO || "" : "";
 }
 async function buildOrderQuote(order) {
   const items = Array.isArray(order.itens) ? order.itens : [];
@@ -175,6 +175,116 @@ async function buildOrderQuote(order) {
     cubagem: Array.from(groups.values()),
   };
 }
+function digits(value) {
+  return String(value == null ? "" : value).replace(/\D/g, "");
+}
+function packageDimensionsCm(product) {
+  const dimensions = productDimensions(product);
+  if (!dimensions) return { comprimentoCm: null, larguraCm: null, alturaCm: null };
+  return {
+    comprimentoCm: Number((dimensions.comprimento * 100).toFixed(2)),
+    larguraCm: Number((dimensions.largura * 100).toFixed(2)),
+    alturaCm: Number((dimensions.altura * 100).toFixed(2)),
+  };
+}
+async function getFreightQuoteDraftByOrderNumber(orderNumberValue) {
+  const orderId = await findPedidoVendaIdByNumber(orderNumberValue),
+    response = await bling.getPedidoVenda(orderId),
+    order = normalizePedidoVenda(response, orderId),
+    warnings = [];
+  if (!order.id) throw new ValidationError("Pedido não encontrado no Bling.", 404);
+  const items = Array.isArray(order.itens) ? order.itens : [];
+  if (!items.length) throw new ValidationError("Pedido sem itens.");
+  const products = await Promise.all(items.map(async (item) => {
+    let product = item.produto || {};
+    const hasDetails = product.pesoBruto || product.dimensoes || product.largura;
+    const id = itemProductId(item);
+    if (!hasDetails && id) {
+      try {
+        const value = await bling.getProduto(id);
+        product = { ...product, ...((value && value.data) || value || {}) };
+      } catch (error) {
+        warnings.push("Não foi possível ler os dados de um produto no Bling; confira peso e dimensões.");
+      }
+    }
+    const quantity = Math.ceil(positive(item.quantidade || 1) || 0),
+      unitWeight = positive(product.pesoBruto || product.pesoLiquido || item.peso),
+      dimensions = packageDimensionsCm(product);
+    if (!unitWeight) warnings.push("Peso não encontrado para um item; preencha o peso total manualmente.");
+    if (!dimensions.comprimentoCm) warnings.push("Dimensões não encontradas para um item; preencha os campos em centímetros.");
+    return {
+      description: String(item.descricao || product.descricao || product.nome || "Produto").slice(0, 160),
+      quantity,
+      unitWeightKg: unitWeight,
+      ...dimensions,
+    };
+  }));
+  let contact = order.contato || {};
+  if (contact.id && (!(contact.numeroDocumento || contact.cnpj || contact.cpf) || !postalCode(order, contact, false))) {
+    try {
+      const value = await bling.request("GET", "/contatos/" + encodeURIComponent(String(contact.id)));
+      contact = { ...contact, ...((value && value.data) || value || {}) };
+    } catch (error) {
+      warnings.push("O Bling não permitiu consultar o contato; preencha CPF/CNPJ e CEP de destino manualmente.");
+    }
+  }
+  const goodsValue = positive(order.totalProdutos || order.total) || items.reduce(
+      (sum, item) => sum + Number(item.quantidade || 0) * Number(item.valor || item.preco || 0), 0),
+    savedWeight = positive(order.transporte?.pesoBruto || order.pesoBruto),
+    completeItemWeights = products.every((item) => item.unitWeightKg),
+    weightKg = savedWeight || (completeItemWeights
+      ? products.reduce((sum, item) => sum + item.unitWeightKg * item.quantity, 0)
+      : null);
+  return {
+    orderNumber: String(orderNumberValue).trim(),
+    customer: String(contact.nome || contact.nomeFantasia || order.contato?.nome || "").slice(0, 160),
+    recipientDocument: digits(contact.numeroDocumento || contact.cnpj || contact.cpf),
+    destinationPostalCode: digits(postalCode(order, contact, false)),
+    goodsValue: Number(goodsValue.toFixed(2)),
+    weightKg,
+    volumeCount: products.reduce((sum, item) => sum + item.quantity, 0),
+    packages: products,
+    warnings: [...new Set(warnings)],
+  };
+}
+function normalizeWebQuoteInput(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input))
+    throw new ValidationError("Dados da cotação inválidos.", 400);
+  const positiveNumber = (value, label, max) => {
+    const number = Number(value);
+    if (!Number.isFinite(number) || number <= 0 || (max && number > max))
+      throw new ValidationError(label + " inválido.", 400);
+    return number;
+  };
+  const postal = digits(input.destinationPostalCode),
+    document = digits(input.recipientDocument),
+    weight = positiveNumber(input.weightKg, "Peso", 100000),
+    goodsValue = positiveNumber(input.goodsValue, "Valor da mercadoria", 100000000),
+    packages = Array.isArray(input.packages) ? input.packages : [];
+  if (postal.length !== 8) throw new ValidationError("CEP de destino deve conter 8 dígitos.", 400);
+  if (![11, 14].includes(document.length)) throw new ValidationError("CPF/CNPJ do destinatário inválido.", 400);
+  if (!packages.length || packages.length > 50) throw new ValidationError("Informe de 1 a 50 volumes com dimensões.", 400);
+  let volumes = 0;
+  const cubagem = packages.map((item) => {
+    const quantity = Math.floor(positiveNumber(item.quantity, "Quantidade de volumes", 10000));
+    volumes += quantity;
+    if (volumes > 10000) throw new ValidationError("O total de volumes excede o limite.", 400);
+    return {
+      comprimento: positiveNumber(item.lengthCm, "Comprimento", 100000) / 100,
+      largura: positiveNumber(item.widthCm, "Largura", 100000) / 100,
+      altura: positiveNumber(item.heightCm, "Altura", 100000) / 100,
+      volumes: quantity,
+    };
+  });
+  return {
+    cnpjDestinatario: document,
+    cepDestino: postal,
+    peso: weight,
+    volumes,
+    vlrMercadoria: goodsValue,
+    cubagem,
+  };
+}
 function orderNumber(order) {
   return String(
     getPath(order, process.env.BRASPRESS_ORDER_NUMBER_FIELD || "numero") ||
@@ -200,9 +310,16 @@ async function contactForOrder(order) {
   }
   return contact;
 }
-async function trackingCnpjForCarrier(carrier, order) {
+async function trackingCnpjForCarrier(carrier, order, quoteInput) {
   if (typeof carrier.getTrackingCnpjForOrder !== "function")
     throw new ValidationError("Adaptador sem regra de CNPJ tomador do tracking.");
+  const freightType = String(
+    (order.transporte && order.transporte.tipoFrete) ||
+      process.env.BRASPRESS_TIPO_FRETE ||
+      "1",
+  );
+  if (quoteInput && quoteInput.cnpjDestinatario && (freightType === "2" || /fob/i.test(freightType)))
+    return digits(quoteInput.cnpjDestinatario);
   return carrier.getTrackingCnpjForOrder(order, contactForOrder);
 }
 function invoiceDetails(order) {
@@ -330,7 +447,7 @@ async function quoteOrder(orderId, options = {}) {
       reason: "Transportadora não configurada.",
       orderId: String(orderId),
     };
-  const quoteInput = await buildOrderQuote(order),
+  const quoteInput = options.quoteInput || await buildOrderQuote(order),
     carrier = options.carrier || getCarrierAdapter(carrierCode);
   if (!carrier) throw new ValidationError("Adaptador da transportadora não registrado.");
   if (typeof carrier.buildQuotePayload !== "function")
@@ -353,7 +470,7 @@ async function quoteOrder(orderId, options = {}) {
   const invoiceIssuedAt = parseDate(
     invoice.dataEmissao || invoice.emissao || invoice.data,
   );
-  const carrierCnpj = await trackingCnpjForCarrier(carrier, order);
+  const carrierCnpj = await trackingCnpjForCarrier(carrier, order, options.quoteInput);
   const now = Date.now(),
     quoteFingerprint = crypto
       .createHash("sha256")
@@ -366,6 +483,13 @@ async function quoteOrder(orderId, options = {}) {
       invoiceIssuedAt,
       carrierCnpj: carrierCnpj || null,
       carrierCode,
+      quoteInput,
+      orderInputFingerprint: crypto.createHash("sha256").update(JSON.stringify({
+        itens: order.itens || [],
+        contatoId: order.contato?.id || null,
+        totalProdutos: order.totalProdutos ?? null,
+        total: order.total ?? null,
+      })).digest("hex"),
       quoteId: quoteSummary.providerQuoteId,
       nextTrackingAt: now + Number(process.env.TRACKING_INITIAL_DELAY_MINUTES || 30) * 60000,
       now,
@@ -443,13 +567,16 @@ async function findPedidoVendaIdByNumber(orderNumber) {
     );
   return String(uniqueMatches[0].id);
 }
-async function requestFreightQuoteByOrderNumber(orderNumber) {
+async function requestFreightQuoteByOrderNumber(orderNumber, webInput) {
   const orderId = await findPedidoVendaIdByNumber(orderNumber);
   console.info("Número da venda resolvido pelo Bling", {
     orderNumber: String(orderNumber).trim(),
     internalOrderId: orderId,
   });
-  const quote = await requestFreightQuote(orderId, { carrierCode: "braspress" });
+  const quote = await requestFreightQuote(orderId, {
+    carrierCode: "braspress",
+    quoteInput: webInput ? normalizeWebQuoteInput(webInput) : undefined,
+  });
   return { ...quote, orderNumber: String(orderNumber).trim() };
 }
 async function applyFreightQuote(orderId, quoteId, options = {}) {
@@ -489,7 +616,14 @@ async function applyFreightQuote(orderId, quoteId, options = {}) {
         "O pedido mudou desde a cotação. Solicite uma nova cotação para a logística atual.",
         409,
       );
-    const currentQuoteInput = await buildOrderQuote(order),
+    const tracking = JSON.parse(row.tracking_json),
+      currentQuoteInput = tracking.quoteInput || await buildOrderQuote(order),
+      currentOrderFingerprint = crypto.createHash("sha256").update(JSON.stringify({
+        itens: order.itens || [],
+        contatoId: order.contato?.id || null,
+        totalProdutos: order.totalProdutos ?? null,
+        total: order.total ?? null,
+      })).digest("hex"),
       currentFingerprint = crypto
         .createHash("sha256")
         .update(JSON.stringify({
@@ -497,14 +631,16 @@ async function applyFreightQuote(orderId, quoteId, options = {}) {
           currentFreight: order.transporte?.frete ?? null,
         }))
         .digest("hex");
-    if (currentFingerprint !== row.quote_fingerprint)
+    if (
+      currentFingerprint !== row.quote_fingerprint ||
+      (tracking.orderInputFingerprint && tracking.orderInputFingerprint !== currentOrderFingerprint)
+    )
       throw new ValidationError(
         "Os dados do pedido ou o frete mudaram desde a cotação. Solicite uma nova cotação.",
         409,
       );
     await bling.updatePedidoVendaFreight(orderId, row.freight_amount);
-    const tracking = JSON.parse(row.tracking_json),
-      appliedAt = Date.now();
+    const appliedAt = Date.now();
     tracking.now = appliedAt;
     tracking.nextTrackingAt =
       appliedAt + Number(process.env.TRACKING_INITIAL_DELAY_MINUTES || 30) * 60000;
@@ -784,6 +920,7 @@ module.exports = {
   quoteOrder,
   requestFreightQuote,
   requestFreightQuoteByOrderNumber,
+  getFreightQuoteDraftByOrderNumber,
   applyFreightQuote,
   applyFreightQuoteByOrderNumber,
   parseDate,

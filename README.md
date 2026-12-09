@@ -24,6 +24,18 @@ Braspress usa Basic Auth. A API oficial descreve POST /v1/cotacao/calcular/json 
 - POST /api/orders/:id/quote/:quoteId/apply: aplica ao pedido o valor exato de uma cotação pendente com PATCH /pedidos/vendas/{idPedidoVenda} e inicia o acompanhamento do envio. Requer o mesmo token interno; não aceita preço enviado pelo cliente.
 - POST /api/orders/by-number/:number/quote: localiza a venda pelo número visível usando a listagem do Bling, resolve o ID interno e solicita explicitamente uma cotação Braspress mesmo sem logística nativa Braspress configurada. Recusa pedido cancelado ou associado a outra transportadora reconhecida. Requer o mesmo token interno.
 - POST /api/orders/by-number/:number/quote/:quoteId/apply: localiza novamente a venda pelo número visível e aplica a cotação Braspress aprovada. Requer o mesmo token interno.
+- GET /cotacao: página web protegida para a equipe consultar uma venda, revisar os dados, pedir cotação à Braspress e aprovar a gravação do frete no Bling.
+
+### Página web de cotação
+
+1. Acrescente `WEB_USER`, `WEB_PASSWORD`, `WEB_SESSION_SECRET` e `WEB_COOKIE_SECURE` ao `.env` local. Defina um usuário e uma senha fortes para a equipe. Gere `WEB_SESSION_SECRET` com `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+2. Recrie o container com `docker compose up --build -d` e abra `http://localhost:3000/cotacao`. Em acesso por um endereço HTTPS público, como ngrok, configure `WEB_COOKIE_SECURE=true` no `.env`.
+3. Entre com `WEB_USER` e `WEB_PASSWORD`, busque a venda pelo número visível, confira ou complete CEP, CPF/CNPJ, valor, peso e dimensões e solicite a cotação.
+4. A página apresenta o preço e o prazo retornados pela Braspress. Só depois de clicar em “Aprovar e lançar frete no Bling” o valor da cotação é enviado ao campo de frete do pedido.
+
+A página não expõe `INTERNAL_API_KEY` nem tokens do Bling no navegador. A sessão expira em oito horas e usa cookie HttpOnly e SameSite Strict, com limite de tentativas de login por endereço IP. A cotação não aparece na tela nativa de modalidades do Bling. O `.env` permanece local; não o envie ao Git.
+
+Se o Bling não permitir ler o contato ou os dados de um produto, a tela mostra um aviso e deixa os campos editáveis. O aplicativo Bling precisa ter permissões de leitura de pedidos e produtos; consultar o contato depende também do escopo de contatos. Os dados enviados à Braspress devem ser conferidos pela equipe antes da aprovação.
 
 ### Fluxo de cotação manual
 

@@ -59,6 +59,9 @@ const statements = {
   insertState: db.prepare(
     "INSERT INTO oauth_states(state_hash,expires_at,created_at) VALUES(?,?,?)",
   ),
+  getState: db.prepare(
+    "SELECT expires_at AS expiresAt FROM oauth_states WHERE state_hash=?",
+  ),
   consumeState: db.prepare(
     "DELETE FROM oauth_states WHERE state_hash=? AND expires_at>?",
   ),

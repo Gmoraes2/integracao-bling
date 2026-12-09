@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#123a63">
+    <title>Cotação Braspress | Bling</title>
+    <link rel="stylesheet" href="/public/styles.css">
+    <script src="/public/app.js" defer></script>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">OPERAÇÃO LOGÍSTICA</p>
+          <h1>Cotação Braspress</h1>
+          <p class="subtitle">Consulte a venda no Bling, confira os volumes e envie a cotação.</p>
+        </div>
+        <button id="logoutButton" class="button button-quiet hidden" type="button">Sair</button>
+      </header>
+
+      <section id="loginPanel" class="card login-card">
+        <h2>Acesso da equipe</h2>
+        <p class="muted">Entre com o usuário definido no ambiente do middleware.</p>
+        <form id="loginForm" class="form-grid">
+          <label>Usuário<input name="username" autocomplete="username" required></label>
+          <label>Senha<input name="password" type="password" autocomplete="current-password" required></label>
+          <button class="button button-primary" type="submit">Entrar</button>
+        </form>
+      </section>
+
+      <section id="applicationPanel" class="hidden">
+        <section class="card search-card">
+          <form id="orderForm" class="search-form">
+            <label for="orderNumber">Número da venda no Bling</label>
+            <div class="search-row">
+              <input id="orderNumber" inputmode="numeric" pattern="[0-9]+" placeholder="Ex.: 8540" required>
+              <button id="loadOrderButton" class="button button-primary" type="submit">Buscar venda</button>
+            </div>
+            <p class="hint">A busca usa o número visível da venda. O ID interno é resolvido automaticamente.</p>
+          </form>
+        </section>
+
+        <form id="quoteForm" class="hidden">
+          <section class="card order-card">
+            <div class="section-heading">
+              <div><p class="eyebrow">PEDIDO ENCONTRADO</p><h2 id="orderTitle">Venda</h2></div>
+              <span id="customerName" class="customer-name"></span>
+            </div>
+            <div id="warnings" class="notice notice-warning hidden" role="status"></div>
+          </section>
+
+          <section class="card">
+            <div class="section-heading"><div><p class="eyebrow">DADOS DA COTAÇÃO</p><h2>Confira antes de cotar</h2></div></div>
+            <div class="fields-grid">
+              <label>CEP de destino<input name="destinationPostalCode" inputmode="numeric" maxlength="9" placeholder="00000-000" required></label>
+              <label>CPF/CNPJ do destinatário<input name="recipientDocument" inputmode="numeric" maxlength="18" placeholder="Somente números" required></label>
+              <label>Valor da mercadoria (R$)<input name="goodsValue" type="number" min="0.01" step="0.01" required></label>
+              <label>Peso total (kg)<input name="weightKg" type="number" min="0.01" step="0.001" required></label>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="section-heading volume-heading">
+              <div><p class="eyebrow">PRODUTOS E EMBALAGENS</p><h2>Dimensões dos volumes</h2></div>
+              <button id="addPackageButton" class="button button-quiet" type="button">Adicionar volume</button>
+            </div>
+            <p class="muted">Confira as dimensões em centímetros. Quando houver vários produtos, cada linha representa um grupo de volumes iguais.</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Produto</th><th>Volumes</th><th>Comprimento (cm)</th><th>Largura (cm)</th><th>Altura (cm)</th><th></th></tr></thead>
+                <tbody id="packagesTable"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <div class="actions"><button id="quoteButton" class="button button-primary" type="submit">Consultar cotação na Braspress</button></div>
+        </form>
+
+        <section id="quoteResult" class="card result-card hidden" aria-live="polite">
+          <div class="section-heading"><div><p class="eyebrow">RETORNO DA BRASPRESS</p><h2>Cotação recebida</h2></div><span class="badge">Aguardando aprovação</span></div>
+          <div class="quote-summary"><div><span>Frete</span><strong id="freightValue"></strong></div><div><span>Prazo estimado</span><strong id="deliveryEstimate"></strong></div><div><span>Válida até</span><strong id="quoteExpiry"></strong></div></div>
+          <p class="hint">O valor só será lançado no pedido depois da confirmação abaixo.</p>
+          <button id="applyButton" class="button button-success" type="button">Aprovar e lançar frete no Bling</button>
+        </section>
+      </section>
+
+      <div id="message" class="message hidden" role="status" aria-live="polite"></div>
+      <footer>Os dados são consultados no Bling e enviados à Braspress para cotação. Revise CEP, peso, valor e dimensões.</footer>
+    </main>
+  </body>
+</html>
