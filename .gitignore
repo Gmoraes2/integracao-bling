@@ -1,0 +1,10 @@
+# Segredos e configuração local
+.env
+.env.*
+!.env.example
+
+# Dependências, dados locais e logs
+node_modules/
+data/
+*.log
+npm-debug.log*

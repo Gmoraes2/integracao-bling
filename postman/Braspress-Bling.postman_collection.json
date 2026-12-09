@@ -1,0 +1,56 @@
+{
+  "info": {
+    "name": "Braspress + Bling — Cotação e aplicação de frete",
+    "description": "Solicita uma cotação real à Braspress e, após aprovação manual, aplica o valor ao pedido no Bling.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Solicitar cotação",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{internal_api_key}}" },
+          { "key": "ngrok-skip-browser-warning", "value": "true" }
+        ],
+        "url": "{{base_url}}/api/orders/by-number/{{order_number}}/quote",
+        "description": "Localiza a venda pelo número visível, resolve o ID interno pelo Bling e solicita a cotação à Braspress. A resposta armazena quote_id para a próxima chamada."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code >= 200 && pm.response.code < 300) {",
+              "  const resposta = pm.response.json();",
+              "  if (resposta.quoteId) {",
+              "    pm.collectionVariables.set('quote_id', resposta.quoteId);",
+              "    console.log('Cotação salva. Confira o valor e o prazo antes de aplicar.');",
+              "  }",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Aplicar cotação aprovada ao pedido",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{internal_api_key}}" },
+          { "key": "ngrok-skip-browser-warning", "value": "true" }
+        ],
+        "url": "{{base_url}}/api/orders/by-number/{{order_number}}/quote/{{quote_id}}/apply",
+        "description": "Aplique somente depois de conferir e aprovar a cotação retornada pela primeira chamada."
+      }
+    }
+  ],
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:3000" },
+    { "key": "order_number", "value": "", "description": "Número visível da venda no Bling, por exemplo 8542" },
+    { "key": "internal_api_key", "value": "" },
+    { "key": "quote_id", "value": "" }
+  ]
+}
