@@ -150,7 +150,7 @@ function renderSummary(quote) {
     ["Peso total", Number(quote.pesoTotal).toLocaleString("pt-BR") + " kg"],
     ["Valor da mercadoria", money(quote.valorMercadoria)],
     ["Volumes", quote.resumo && quote.resumo.volumes != null ? quote.resumo.volumes : "—"],
-    ["Volumetria total", decimal(totalVolumeM3, 4) + " m³"],
+    ["Volumetria total", decimal(totalVolumeM3, 2) + " m³"],
   ];
   for (const [label, value] of values) {
     const item = element("div", "summary-item");
@@ -175,7 +175,7 @@ function renderSummary(quote) {
       const row = element("div", "history-row");
       row.append(element("span", "", product.sku + " · " + product.nome + " · qtd. " + product.quantidade));
       row.append(element("span", "", "Comprimento " + decimal(lengthCm) + " cm · Largura " + decimal(widthCm) + " cm · Altura " + decimal(heightCm) + " cm"));
-      row.append(element("span", "", "Peso unitário " + decimal(product.pesoUnitario, 3) + " kg · Volumetria " + decimal(volumeM3 * quantity, 4) + " m³ (" + quantity + " volume(s))"));
+      row.append(element("span", "", "Peso unitário " + decimal(product.pesoUnitario, 3) + " kg · Volumetria " + decimal(volumeM3 * quantity, 2) + " m³ (" + quantity + " volume(s))"));
       list.append(row);
     }
     details.append(summary, list);
