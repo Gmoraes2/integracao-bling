@@ -50,10 +50,11 @@ async function processOne() {
       lastError: safeMessage(error),
       now: Date.now(),
     });
-    if (dead)
+    if (dead) {
       await sendAlert("Job falhou após limite de tentativas", error, {
         jobId: job.id,
       });
+    }
   }
   return true;
 }

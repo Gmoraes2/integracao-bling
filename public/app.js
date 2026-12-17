@@ -1,205 +1,290 @@
 "use strict";
-const $ = (selector) => document.querySelector(selector);
-const loginPanel = $("#loginPanel"), applicationPanel = $("#applicationPanel"),
-  loginForm = $("#loginForm"), orderForm = $("#orderForm"), quoteForm = $("#quoteForm"),
-  messageBox = $("#message"), packagesTable = $("#packagesTable");
-let selectedOrderNumber = "", activeQuoteId = "";
 
-function showMessage(message, type = "") {
-  messageBox.textContent = message;
-  messageBox.className = "message" + (type ? " " + type : "");
-  messageBox.classList.remove("hidden");
-  window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+const resultContainer = document.querySelector("#quote-result");
+const globalMessage = document.querySelector("#global-message");
+const form = document.querySelector("#quote-form");
+const quoteButton = document.querySelector("#quote-button");
+const carrierOptions = document.querySelector("#carrier-options");
+let history = [];
+let carriersReady = false;
+quoteButton.disabled = true;
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = String(text);
+  return node;
 }
-function clearMessage() { messageBox.classList.add("hidden"); }
-function setBusy(button, busy, label) {
-  if (busy) {
-    button.dataset.label = button.textContent;
-    button.textContent = label || "Aguarde…";
-  } else if (button.dataset.label) {
-    button.textContent = button.dataset.label;
-    delete button.dataset.label;
-  }
-  button.disabled = busy;
+
+function message(text, kind = "info") {
+  globalMessage.textContent = text;
+  globalMessage.className = "message " + kind;
+  globalMessage.hidden = false;
 }
+
 async function api(path, options = {}) {
   const response = await fetch(path, {
     credentials: "same-origin",
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
     ...options,
+    headers: {
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(options.headers || {}),
+    },
   });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || "Não foi possível concluir a solicitação.");
-  return body;
+  let data = {};
+  try { data = await response.json(); } catch (_) {}
+  if (response.status === 401) {
+    location.replace("/login");
+    throw new Error("Sua sessão expirou. Entre novamente.");
+  }
+  if (!response.ok) throw new Error(data.error || "Falha na solicitação.");
+  return data;
 }
-function showApplication(authenticated) {
-  loginPanel.classList.toggle("hidden", authenticated);
-  applicationPanel.classList.toggle("hidden", !authenticated);
-  $("#logoutButton").classList.toggle("hidden", !authenticated);
+
+function money(value) {
+  return Number(value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
-function formatMoney(value) {
-  return Number(value || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+
+function modalName(value) {
+  return ({ RODOVIARIO: "Rodoviário", AEREO: "Aéreo", FLUVIAL: "Fluvial" })[value] || value || "Modal não informado";
 }
-function escapeText(value) { return String(value == null ? "" : value); }
-function addPackageRow(item = {}) {
-  const row = document.createElement("tr");
+
+async function loadCarriers() {
+  carrierOptions.replaceChildren(element("p", "muted", "Carregando transportadoras configuradas..."));
+  try {
+    const data = await api("/api/transportadoras");
+    const carriers = Array.isArray(data.transportadoras) ? data.transportadoras : [];
+    carrierOptions.replaceChildren();
+    if (!carriers.length) {
+      carrierOptions.append(element("p", "muted", "Nenhuma transportadora configurada. Confira as credenciais no ambiente do middleware."));
+      return;
+    }
+    for (const carrier of carriers) {
+      const card = element("div", "carrier-choice");
+      const heading = element("label", "carrier-choice-header");
+      const enabled = document.createElement("input");
+      enabled.type = "checkbox";
+      enabled.className = "carrier-enabled";
+      enabled.value = carrier.codigo;
+      enabled.checked = true;
+      heading.append(enabled, element("span", "", carrier.nome));
+      const modes = element("div", "carrier-modes");
+      for (const modal of carrier.modais || []) {
+        const label = element("label", "modal-choice");
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.value = modal;
+        input.checked = true;
+        input.dataset.carrierModal = carrier.codigo;
+        label.append(input, element("span", "", modalName(modal)));
+        modes.append(label);
+      }
+      enabled.addEventListener("change", () => {
+        for (const mode of modes.querySelectorAll("input")) mode.disabled = !enabled.checked;
+      });
+      card.append(heading, modes);
+      carrierOptions.append(card);
+    }
+    carriersReady = true;
+    quoteButton.disabled = false;
+  } catch (error) {
+    carrierOptions.replaceChildren(element("p", "message error", error.message));
+  }
+}
+
+function selectedCarrierModalities() {
+  const selection = {};
+  for (const carrier of carrierOptions.querySelectorAll(".carrier-enabled:checked")) {
+    selection[carrier.value] = Array.from(
+      carrierOptions.querySelectorAll('[data-carrier-modal="' + CSS.escape(carrier.value) + '"]:checked'),
+      (input) => input.value,
+    );
+  }
+  return selection;
+}
+
+function dateTime(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString("pt-BR");
+}
+
+function renderSummary(quote) {
+  const card = element("section", "panel order-summary");
+  const heading = element("div", "section-heading");
+  const title = element("div");
+  title.append(element("p", "eyebrow", "PEDIDO ENCONTRADO"));
+  title.append(element("h2", "", "Venda " + quote.pedidoNumero));
+  const protocol = element("div", "protocol");
+  protocol.append(element("span", "", "Protocolo: " + quote.protocolo));
+  const copy = element("button", "", "Copiar");
+  copy.type = "button";
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(quote.protocolo);
+      message("Protocolo copiado.");
+    } catch (_) { message("Não foi possível copiar o protocolo.", "error"); }
+  });
+  protocol.append(copy);
+  heading.append(title, protocol);
+  card.append(heading);
+  const grid = element("div", "summary-grid");
   const values = [
-    { key: "name", label: "Produto", value: item.description || "Volume", type: "text" },
-    { key: "quantity", label: "Volumes", value: item.quantity || 1, type: "number", min: "1", step: "1" },
-    { key: "lengthCm", label: "Comprimento em cm", value: item.comprimentoCm || "", type: "number", min: "0.01", step: "0.01" },
-    { key: "widthCm", label: "Largura em cm", value: item.larguraCm || "", type: "number", min: "0.01", step: "0.01" },
-    { key: "heightCm", label: "Altura em cm", value: item.alturaCm || "", type: "number", min: "0.01", step: "0.01" },
+    ["Cliente", quote.clienteNome || (quote.resumo && quote.resumo.clienteNome) || "Não informado"],
+    ["Destino", [quote.cepDestino, quote.ufDestino].filter(Boolean).join(" / ")],
+    ["Peso total", Number(quote.pesoTotal).toLocaleString("pt-BR") + " kg"],
+    ["Valor da mercadoria", money(quote.valorMercadoria)],
+    ["Volumes", quote.resumo && quote.resumo.volumes != null ? quote.resumo.volumes : "—"],
   ];
-  values.forEach((field, index) => {
-    const cell = document.createElement("td"), input = document.createElement("input");
-    input.type = field.type;
-    input.value = escapeText(field.value);
-    input.dataset.field = field.key;
-    input.setAttribute("aria-label", field.label);
-    if (field.min) input.min = field.min;
-    if (field.step) input.step = field.step;
-    if (index === 0) {
-      input.maxLength = 160;
-      input.className = "package-name";
-    } else input.required = true;
-    cell.appendChild(input);
-    row.appendChild(cell);
-  });
-  const removeCell = document.createElement("td"), remove = document.createElement("button");
-  remove.type = "button";
-  remove.className = "remove-row";
-  remove.textContent = "×";
-  remove.setAttribute("aria-label", "Remover linha de volume");
-  remove.addEventListener("click", () => row.remove());
-  removeCell.appendChild(remove);
-  row.appendChild(removeCell);
-  packagesTable.appendChild(row);
-}
-function setFormValue(name, value) {
-  const input = quoteForm.elements.namedItem(name);
-  if (input) input.value = value == null ? "" : String(value);
-}
-function quoteInputFromForm() {
-  return {
-    destinationPostalCode: quoteForm.elements.destinationPostalCode.value,
-    recipientDocument: quoteForm.elements.recipientDocument.value,
-    goodsValue: Number(quoteForm.elements.goodsValue.value),
-    weightKg: Number(quoteForm.elements.weightKg.value),
-    packages: [...packagesTable.querySelectorAll("tr")].map((row) => {
-      const value = (key) => row.querySelector(`[data-field="${key}"]`).value;
-      return {
-        name: value("name"),
-        quantity: Number(value("quantity")),
-        lengthCm: Number(value("lengthCm")),
-        widthCm: Number(value("widthCm")),
-        heightCm: Number(value("heightCm")),
-      };
-    }),
-  };
-}
-function resetQuote() {
-  activeQuoteId = "";
-  $("#quoteResult").classList.add("hidden");
-  $("#applyButton").disabled = false;
+  for (const [label, value] of values) {
+    const item = element("div", "summary-item");
+    item.append(element("span", "", label), element("strong", "", value));
+    grid.append(item);
+  }
+  card.append(grid);
+  if (quote.resumo && Array.isArray(quote.resumo.itens) && quote.resumo.itens.length) {
+    const details = element("details", "items-details");
+    details.style.marginTop = "16px";
+    const summary = element("summary", "", "Produtos e dimensões consultados");
+    const list = element("div", "history-list");
+    list.style.marginTop = "10px";
+    for (const product of quote.resumo.itens) {
+      const dimensions = product.dimensoesMetros || {};
+      const row = element("div", "history-row");
+      row.append(element("span", "", product.sku + " · " + product.nome + " · qtd. " + product.quantidade));
+      row.append(element("span", "", "Peso " + product.pesoUnitario + " kg · " + dimensions.comprimento + " × " + dimensions.largura + " × " + dimensions.altura + " m"));
+      list.append(row);
+    }
+    details.append(summary, list);
+    card.append(details);
+  }
+  return card;
 }
 
-loginForm.addEventListener("submit", async (event) => {
+function renderOption(option, flags) {
+  const card = element("article", "option-card" + (flags.bestPrice ? " best-price" : "") + (option.erroMensagem ? " option-error" : ""));
+  const title = element("h3", "", option.transportadora || "Transportadora");
+  card.append(title);
+  const badges = element("div", "badges");
+  if (option.modal) badges.append(element("span", "badge", modalName(option.modal)));
+  if (flags.bestPrice) badges.append(element("span", "badge best", "Menor preço"));
+  if (flags.bestDeadline) badges.append(element("span", "badge best", "Menor prazo"));
+  card.append(badges);
+  if (option.erroMensagem) {
+    card.append(element("p", "", option.erroMensagem));
+    return card;
+  }
+  card.append(element("p", "option-price", money(option.valorFrete)));
+  card.append(element("p", "option-deadline", option.prazoDias ? "Prazo estimado: " + option.prazoDias + " dia(s) útil(eis)" : "Prazo não informado"));
+  if (option.protocoloTransportadora)
+    card.append(element("p", "provider-protocol", "Referência da transportadora: " + option.protocoloTransportadora));
+  if (option.servico)
+    card.append(element("p", "service-name", "Serviço: " + option.servico));
+  return card;
+}
+
+function renderQuote(quote) {
+  resultContainer.replaceChildren();
+  resultContainer.append(renderSummary(quote));
+  const heading = element("div", "options-heading");
+  heading.append(element("h2", "", "Opções de frete"));
+  resultContainer.append(heading);
+  const options = Array.isArray(quote.opcoes) ? quote.opcoes : [];
+  const successful = options.filter((option) => !option.erroMensagem && Number.isFinite(Number(option.valorFrete)));
+  const minPrice = successful.length ? Math.min(...successful.map((option) => Number(option.valorFrete))) : null;
+  const knownDeadlines = successful.map((option) => Number(option.prazoDias)).filter((days) => Number.isFinite(days) && days > 0);
+  const minDeadline = knownDeadlines.length ? Math.min(...knownDeadlines) : null;
+  if (!successful.length) {
+    resultContainer.append(element("div", "empty-options", "Nenhuma transportadora retornou uma cotação válida. Consulte o histórico ou revise os dados do pedido e as credenciais."));
+  }
+  const grid = element("div", "options-grid");
+  for (const option of options) {
+    grid.append(renderOption(option, {
+      bestPrice: minPrice != null && Number(option.valorFrete) === minPrice,
+      bestDeadline: minDeadline != null && Number(option.prazoDias) === minDeadline,
+    }));
+  }
+  if (options.length) resultContainer.append(grid);
+  if (quote.status === "partial")
+    resultContainer.append(element("p", "message info", "Uma ou mais transportadoras falharam. As opções disponíveis continuam válidas para comparação."));
+}
+
+form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  clearMessage();
-  const button = loginForm.querySelector("button");
-  setBusy(button, true, "Entrando…");
+  const pedido = document.querySelector("#pedido").value.trim();
+  if (!/^\d{1,20}$/.test(pedido)) {
+    message("Informe apenas o ID interno ou número numérico do pedido.", "error");
+    return;
+  }
+  const transportadoras = selectedCarrierModalities();
+  if (!Object.keys(transportadoras).length || !Object.values(transportadoras).some((modais) => modais.length)) {
+    message("Selecione ao menos uma transportadora e modalidade.", "error");
+    return;
+  }
+  quoteButton.disabled = true;
+  quoteButton.textContent = "Consultando...";
+  globalMessage.hidden = true;
+  resultContainer.replaceChildren();
   try {
-    await api("/api/ui/session", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(loginForm))) });
-    loginForm.reset();
-    showApplication(true);
-  } catch (error) {
-    showMessage(error.message, "error");
-  } finally { setBusy(button, false); }
-});
-
-$("#logoutButton").addEventListener("click", async () => {
-  try { await api("/api/ui/session/logout", { method: "POST", body: "{}" }); } catch (_) { /* a sessão expirada já não autoriza operações */ }
-  showApplication(false);
-  quoteForm.classList.add("hidden");
-  orderForm.reset();
-  resetQuote();
-});
-
-orderForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  clearMessage();
-  resetQuote();
-  const number = $("#orderNumber").value.trim(), button = $("#loadOrderButton");
-  if (!/^\d+$/.test(number)) return showMessage("Digite o número da venda usando apenas números.", "error");
-  setBusy(button, true, "Buscando no Bling…");
-  try {
-    const draft = await api(`/api/ui/orders/by-number/${encodeURIComponent(number)}/draft`);
-    selectedOrderNumber = number;
-    $("#orderTitle").textContent = `Venda ${draft.orderNumber}`;
-    $("#customerName").textContent = draft.customer || "Cliente sem nome retornado";
-    setFormValue("destinationPostalCode", draft.destinationPostalCode);
-    setFormValue("recipientDocument", draft.recipientDocument);
-    setFormValue("goodsValue", draft.goodsValue);
-    setFormValue("weightKg", draft.weightKg);
-    packagesTable.replaceChildren();
-    (draft.packages || []).forEach(addPackageRow);
-    if (!draft.packages || !draft.packages.length) addPackageRow();
-    const warnings = $("#warnings");
-    warnings.replaceChildren();
-    if (draft.warnings && draft.warnings.length) {
-      const list = document.createElement("ul");
-      draft.warnings.forEach((warning) => { const li = document.createElement("li"); li.textContent = warning; list.appendChild(li); });
-      warnings.appendChild(list);
-      warnings.classList.remove("hidden");
-    } else warnings.classList.add("hidden");
-    quoteForm.classList.remove("hidden");
-    showMessage("Venda carregada. Confira e complete os dados antes de cotar.", "success");
-  } catch (error) {
-    if (error.message.includes("Sessão expirada")) showApplication(false);
-    showMessage(error.message, "error");
-  } finally { setBusy(button, false); }
-});
-
-quoteForm.addEventListener("input", resetQuote);
-$("#addPackageButton").addEventListener("click", () => addPackageRow());
-
-quoteForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  clearMessage();
-  const button = $("#quoteButton");
-  setBusy(button, true, "Consultando Braspress…");
-  try {
-    const result = await api(`/api/ui/orders/by-number/${encodeURIComponent(selectedOrderNumber)}/quote`, {
-      method: "POST", body: JSON.stringify(quoteInputFromForm()),
+    const quote = await api("/api/cotacoes", {
+      method: "POST",
+      body: JSON.stringify({ pedido, transportadoras }),
     });
-    activeQuoteId = result.quoteId;
-    $("#freightValue").textContent = formatMoney(result.quote.freight);
-    $("#deliveryEstimate").textContent = result.quote.deliveryEstimate || "Não informado";
-    $("#quoteExpiry").textContent = new Date(result.expiresAt).toLocaleString("pt-BR");
-    $("#quoteResult").classList.remove("hidden");
-    showMessage("Cotação recebida. Confira o preço antes de lançar no pedido.", "success");
+    renderQuote(quote);
+    message("Cotação concluída. A equipe pode usar os valores e prazos exibidos para decidir o frete.");
+    if (document.querySelector("#history-panel").open) await loadHistory();
   } catch (error) {
-    if (error.message.includes("Sessão expirada")) showApplication(false);
-    showMessage(error.message, "error");
-  } finally { setBusy(button, false); }
+    message(error.message, "error");
+  } finally {
+    quoteButton.disabled = !carriersReady;
+    quoteButton.textContent = "Cotar fretes";
+  }
 });
 
-$("#applyButton").addEventListener("click", async () => {
-  if (!activeQuoteId || !selectedOrderNumber) return;
-  if (!window.confirm("Confirma lançar este valor de frete na venda do Bling?")) return;
-  const button = $("#applyButton");
-  setBusy(button, true, "Atualizando pedido…");
+async function loadHistory() {
+  const target = document.querySelector("#history-list");
+  target.replaceChildren(element("p", "muted", "Carregando histórico..."));
   try {
-    const result = await api(`/api/ui/orders/by-number/${encodeURIComponent(selectedOrderNumber)}/quote/${encodeURIComponent(activeQuoteId)}/apply`, {
-      method: "POST", body: "{}",
-    });
-    activeQuoteId = "";
-    $("#quoteResult").classList.add("hidden");
-    showMessage(`Frete de ${formatMoney(result.freight)} lançado na venda ${result.orderNumber || selectedOrderNumber}.`, "success");
+    const data = await api("/api/cotacoes?limit=100");
+    history = data.cotacoes || [];
+    renderHistory();
   } catch (error) {
-    if (error.message.includes("Sessão expirada")) showApplication(false);
-    showMessage(error.message, "error");
-  } finally { setBusy(button, false); }
-});
+    target.replaceChildren(element("p", "message error", error.message));
+  }
+}
 
-api("/api/ui/session").then(() => showApplication(true)).catch(() => showApplication(false));
+function renderHistory() {
+  const target = document.querySelector("#history-list");
+  const search = document.querySelector("#history-search").value.trim().toUpperCase();
+  target.replaceChildren();
+  const filtered = history.filter((quote) => !search || quote.protocolo.includes(search));
+  if (!filtered.length) {
+    target.append(element("p", "muted", history.length ? "Nenhuma cotação corresponde ao protocolo." : "Ainda não há cotações salvas."));
+    return;
+  }
+  for (const quote of filtered) {
+    const row = element("div", "history-row");
+    const data = element("span", "", quote.protocolo + " · Venda " + quote.pedidoNumero + " · " + dateTime(quote.createdAt));
+    const open = element("button", "", "Ver cotação");
+    open.type = "button";
+    open.addEventListener("click", async () => {
+      try {
+        const detail = await api("/api/cotacoes/" + encodeURIComponent(quote.protocolo));
+        renderQuote(detail);
+        document.querySelector("#quote-result").scrollIntoView({ behavior: "smooth", block: "start" });
+      } catch (error) { message(error.message, "error"); }
+    });
+    row.append(data, open);
+    target.append(row);
+  }
+}
+
+document.querySelector("#history-panel").addEventListener("toggle", (event) => {
+  if (event.currentTarget.open && !history.length) loadHistory();
+});
+loadCarriers();
+document.querySelector("#history-search").addEventListener("input", renderHistory);
+document.querySelector("#refresh-history").addEventListener("click", loadHistory);
+document.querySelector("#logout").addEventListener("click", async () => {
+  try { await api("/auth/web/logout", { method: "POST" }); }
+  finally { location.replace("/login"); }
+});

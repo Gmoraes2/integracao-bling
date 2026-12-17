@@ -26,6 +26,10 @@ db.exec(
     "CREATE INDEX IF NOT EXISTS idx_queue_ready ON queue_jobs(status,available_at,locked_until,id)",
     "CREATE TABLE IF NOT EXISTS shipments (order_id TEXT PRIMARY KEY,order_number TEXT NOT NULL,invoice_number TEXT,quote_id TEXT,tracking_json TEXT,tracking_state TEXT,last_tracking_at INTEGER,next_tracking_at INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS freight_quotes (id TEXT PRIMARY KEY,order_id TEXT NOT NULL,carrier_code TEXT NOT NULL,freight_amount REAL NOT NULL,delivery_estimate TEXT,provider_quote_id TEXT,quote_fingerprint TEXT NOT NULL,tracking_json TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','applying','applied','expired')),expires_at INTEGER NOT NULL,created_at INTEGER NOT NULL,applied_at INTEGER)",
+    "CREATE TABLE IF NOT EXISTS cotacoes (id INTEGER PRIMARY KEY AUTOINCREMENT,protocolo TEXT NOT NULL UNIQUE,pedido_id TEXT NOT NULL,pedido_numero TEXT NOT NULL,cliente_nome TEXT,cep_destino TEXT NOT NULL,uf_destino TEXT,peso_total REAL NOT NULL,valor_mercadoria REAL NOT NULL,status TEXT NOT NULL, resumo_json TEXT NOT NULL,created_at INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS cotacao_opcoes (id INTEGER PRIMARY KEY AUTOINCREMENT,cotacao_id INTEGER NOT NULL,transportadora TEXT NOT NULL,servico TEXT,modal TEXT,valor_frete REAL,prazo_dias INTEGER,protocolo_transportadora TEXT,erro_mensagem TEXT,raw_payload TEXT,created_at INTEGER NOT NULL,FOREIGN KEY(cotacao_id) REFERENCES cotacoes(id) ON DELETE CASCADE)",
+    "CREATE INDEX IF NOT EXISTS idx_cotacoes_created ON cotacoes(created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_cotacao_opcoes_quote ON cotacao_opcoes(cotacao_id,id)",
     "CREATE INDEX IF NOT EXISTS idx_freight_quotes_order ON freight_quotes(order_id,created_at)",
     "CREATE INDEX IF NOT EXISTS idx_shipments_due ON shipments(next_tracking_at,tracking_state)",
     "CREATE TABLE IF NOT EXISTS tracking_audit (id INTEGER PRIMARY KEY AUTOINCREMENT,order_id TEXT NOT NULL,invoice_number TEXT,endpoint TEXT,outcome TEXT NOT NULL,http_status INTEGER,tracking_number TEXT,transport_status TEXT,latest_occurrence TEXT,occurrences_json TEXT,error_message TEXT,created_at INTEGER NOT NULL)",
@@ -49,6 +53,11 @@ for (const [name, type] of [
 db.exec(
   "CREATE INDEX IF NOT EXISTS idx_shipments_invoice_date ON shipments(invoice_issued_at,next_tracking_at)",
 );
+const quoteOptionColumns = new Set(
+  db.pragma("table_info(cotacao_opcoes)").map((column) => column.name),
+);
+if (!quoteOptionColumns.has("servico"))
+  db.exec("ALTER TABLE cotacao_opcoes ADD COLUMN servico TEXT");
 const statements = {
   getToken: db.prepare(
     "SELECT access_token AS accessToken,refresh_token AS refreshToken,expires_at AS expiresAt FROM bling_tokens WHERE id=1",
@@ -58,9 +67,6 @@ const statements = {
   ),
   insertState: db.prepare(
     "INSERT INTO oauth_states(state_hash,expires_at,created_at) VALUES(?,?,?)",
-  ),
-  getState: db.prepare(
-    "SELECT expires_at AS expiresAt FROM oauth_states WHERE state_hash=?",
   ),
   consumeState: db.prepare(
     "DELETE FROM oauth_states WHERE state_hash=? AND expires_at>?",
@@ -98,6 +104,21 @@ const statements = {
   ),
   createFreightQuote: db.prepare(
     "INSERT INTO freight_quotes(id,order_id,carrier_code,freight_amount,delivery_estimate,provider_quote_id,quote_fingerprint,tracking_json,status,expires_at,created_at) VALUES(@id,@orderId,@carrierCode,@freightAmount,@deliveryEstimate,@providerQuoteId,@quoteFingerprint,@trackingJson,'pending',@expiresAt,@createdAt)",
+  ),
+  insertCotacao: db.prepare(
+    "INSERT INTO cotacoes(protocolo,pedido_id,pedido_numero,cliente_nome,cep_destino,uf_destino,peso_total,valor_mercadoria,status,resumo_json,created_at) VALUES(@protocolo,@pedidoId,@pedidoNumero,@clienteNome,@cepDestino,@ufDestino,@pesoTotal,@valorMercadoria,@status,@resumoJson,@createdAt)",
+  ),
+  insertCotacaoOpcao: db.prepare(
+    "INSERT INTO cotacao_opcoes(cotacao_id,transportadora,servico,modal,valor_frete,prazo_dias,protocolo_transportadora,erro_mensagem,raw_payload,created_at) VALUES(@cotacaoId,@transportadora,@servico,@modal,@valorFrete,@prazoDias,@protocoloTransportadora,@erroMensagem,@rawPayload,@createdAt)",
+  ),
+  listCotacoes: db.prepare(
+    "SELECT id,protocolo,pedido_id,pedido_numero,cliente_nome,cep_destino,uf_destino,peso_total,valor_mercadoria,status,created_at,resumo_json FROM cotacoes ORDER BY created_at DESC,id DESC LIMIT ?",
+  ),
+  findCotacaoByProtocol: db.prepare(
+    "SELECT * FROM cotacoes WHERE protocolo=?",
+  ),
+  listCotacaoOpcoes: db.prepare(
+    "SELECT * FROM cotacao_opcoes WHERE cotacao_id=? ORDER BY CASE WHEN valor_frete IS NULL THEN 1 ELSE 0 END,valor_frete ASC,prazo_dias ASC,id ASC",
   ),
   getFreightQuote: db.prepare(
     "SELECT * FROM freight_quotes WHERE id=@id AND order_id=@orderId",

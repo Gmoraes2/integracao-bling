@@ -1,6 +1,7 @@
 "use strict";
 
 const { BraspressAdapter, parseTrackingResponse } = require("./braspress");
+const { AzulAdapter, isAzulConfigured } = require("./azul");
 
 // Cada adaptador monta/normaliza cotação e converte o tracking para o
 // contrato comum usado por services/integracao.js.
@@ -14,9 +15,22 @@ function registerCarrier(code, definition) {
 }
 
 registerCarrier("braspress", {
-  create: () => new BraspressAdapter(),
+  displayName: "Braspress",
+  create: (config = process.env) => new BraspressAdapter(config),
+  isConfigured: (config = process.env) => Boolean(
+    (config.BRASPRESS_USER || config.BRASPRESS_USERNAME) &&
+      (config.BRASPRESS_PASS || config.BRASPRESS_PASSWORD),
+  ),
+  quoteEnabled: true,
   parseTrackingResponse,
   matchesLogistics: (_logistics, name) => name.includes("braspress"),
+});
+
+registerCarrier("azul", {
+  displayName: "Azul Logística",
+  create: (config = process.env) => new AzulAdapter(config),
+  isConfigured: isAzulConfigured,
+  quoteEnabled: true,
 });
 
 function logisticsForOrder(order) {
@@ -63,4 +77,38 @@ function getCarrierAdapter(code) {
   return adapter;
 }
 
-module.exports = { getCarrierAdapter, registerCarrier, resolveCarrierCode };
+function listActiveQuoteCarriers(config = process.env) {
+  return Object.entries(adapters)
+    .filter(([, definition]) =>
+      definition.quoteEnabled !== false &&
+      typeof definition.create === "function" &&
+      typeof definition.isConfigured === "function" &&
+      definition.isConfigured(config),
+    )
+    .map(([code, definition]) => {
+      const adapter = definition.create(config);
+      adapter.code = code;
+      adapter.displayName = definition.displayName || code;
+      adapter.quoteModals = typeof adapter.supportedQuoteModals === "function"
+        ? adapter.supportedQuoteModals()
+        : [];
+      return adapter;
+    })
+    .filter((adapter) => typeof adapter.quoteOptions === "function");
+}
+
+function listQuoteCarrierOptions(config = process.env) {
+  return listActiveQuoteCarriers(config).map((adapter) => ({
+    codigo: adapter.code,
+    nome: adapter.displayName,
+    modais: adapter.quoteModals,
+  }));
+}
+
+module.exports = {
+  getCarrierAdapter,
+  listActiveQuoteCarriers,
+  listQuoteCarrierOptions,
+  registerCarrier,
+  resolveCarrierCode,
+};

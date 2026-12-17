@@ -78,15 +78,10 @@ async function saveLogisticsObject(id, payload) {
   }
   return request("POST", "/logisticas/objetos", { data: payload });
 }
-
 module.exports = {
   request,
   getPedidoVenda: (id) =>
     request("GET", "/pedidos/vendas/" + encodeURIComponent(String(id))),
-  updatePedidoVendaFreight: (id, freight) =>
-    request("PATCH", "/pedidos/vendas/" + encodeURIComponent(String(id)), {
-      data: { transporte: { frete: freight } },
-    }),
   listarPedidosVenda: (params) => request("GET", "/pedidos/vendas", { params }),
   getProduto: (id) =>
     request("GET", "/produtos/" + encodeURIComponent(String(id))),

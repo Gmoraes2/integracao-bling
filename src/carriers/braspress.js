@@ -122,6 +122,72 @@ class BraspressAdapter {
   normalizeQuoteResponse(response) {
     return unwrap(response);
   }
+  configuredModalCodes() {
+    const configured = String(
+      this.config.BRASPRESS_MODALS || this.config.BRASPRESS_MODAL || "R",
+    )
+      .split(",")
+      .map((value) => value.trim().toUpperCase())
+      .filter(Boolean);
+    return [...new Set(configured.map((value) => {
+      if (["R", "RODOVIARIO", "RODOVIÁRIO"].includes(value)) return "R";
+      if (["A", "AEREO", "AÉREO"].includes(value)) return "A";
+      throw new Error(
+        "BRASPRESS_MODALS aceita R/RODOVIARIO e A/AEREO, conforme a API Braspress.",
+      );
+    }))];
+  }
+  supportedQuoteModals() {
+    return this.configuredModalCodes().map((code) =>
+      code === "A" ? "AEREO" : "RODOVIARIO",
+    );
+  }
+  async quoteOptions(input, selectedModals) {
+    const configuredCodes = this.configuredModalCodes();
+    const selected = Array.isArray(selectedModals)
+      ? new Set(selectedModals.map((value) => String(value).toUpperCase()))
+      : null;
+    const modalCodes = configuredCodes.filter((code) =>
+      !selected || selected.has(code === "A" ? "AEREO" : "RODOVIARIO"),
+    );
+    if (!modalCodes.length)
+      throw new Error("Selecione ao menos uma modalidade habilitada para a Braspress.");
+    const results = await Promise.allSettled(
+      modalCodes.map(async (modalCode) => {
+        const raw = await this.quote(
+          this.buildQuotePayload({ ...input, modal: modalCode }),
+        );
+        const result = unwrap(raw);
+        const quote = findQuoteObject(result);
+        const value = numericQuoteValue(quote.totalFrete);
+        if (value == null || value <= 0) {
+          throw new Error(
+            "A Braspress não retornou totalFrete válido para o modal " + modalCode + ".",
+          );
+        }
+        return {
+          transportadora: "Braspress",
+          modal: modalCode === "A" ? "AEREO" : "RODOVIARIO",
+          valorFrete: Number(value.toFixed(2)),
+          prazoDias: positiveInteger(quote.prazo),
+          protocoloTransportadora:
+            quote.id == null ? null : String(quote.id),
+          raw,
+        };
+      }),
+    );
+    return results.map((result, index) => {
+      if (result.status === "fulfilled") return result.value;
+      return {
+        transportadora: "Braspress",
+        modal: modalCodes[index] === "A" ? "AEREO" : "RODOVIARIO",
+        erroMensagem: result.reason && result.reason.message
+          ? String(result.reason.message).slice(0, 1000)
+          : "Falha na cotação Braspress.",
+        raw: null,
+      };
+    });
+  }
   async getTrackingCnpjForOrder(order, getContact) {
     const freightType = String(
       (order.transporte && order.transporte.tipoFrete) ||
@@ -195,7 +261,7 @@ function buildQuotePayload(input) {
   const result = {
     cnpjRemetente: sender,
     cnpjDestinatario: recipient,
-    modal: config.BRASPRESS_MODAL || "R",
+    modal: input.modal || config.BRASPRESS_MODAL || "R",
     tipoFrete: type,
     cepOrigem: origin,
     cepDestino: destination,
@@ -215,10 +281,45 @@ function buildQuotePayload(input) {
     );
   return result;
 }
+function numericQuoteValue(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  const normalized = text.includes(",")
+    ? text.replace(/\./g, "").replace(",", ".")
+    : text;
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+function positiveInteger(value) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.ceil(parsed) : null;
+}
+function findQuoteObject(value, depth = 0) {
+  if (!value || typeof value !== "object" || depth > 5)
+    throw new Error("Resposta de cotação da Braspress em formato inválido.");
+  if (Array.isArray(value)) {
+    for (let i = value.length - 1; i >= 0; i -= 1) {
+      try {
+        return findQuoteObject(value[i], depth + 1);
+      } catch (_) {}
+    }
+    throw new Error("Resposta de cotação da Braspress sem totalFrete.");
+  }
+  if (Object.prototype.hasOwnProperty.call(value, "totalFrete")) return value;
+  for (const key of ["data", "cotacao", "resultado", "result", "frete"])
+    if (value[key] && typeof value[key] === "object") {
+      try {
+        return findQuoteObject(value[key], depth + 1);
+      } catch (_) {}
+    }
+  throw new Error("Resposta de cotação da Braspress sem totalFrete.");
+}
 module.exports = {
   BraspressAdapter,
   BraspressApiError,
   buildQuotePayload,
+  findQuoteObject,
   parseTrackingResponse,
   toBraspressError,
 };
