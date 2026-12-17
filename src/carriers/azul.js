@@ -101,7 +101,7 @@ class AzulAdapter {
     this.email = credentials.email;
     this.password = credentials.password;
     this.http = axios.create({
-      baseURL: (config.AZUL_API_BASE_URL || "https://ediapi.onlineapp.com.br").replace(/\/+$/, ""),
+      baseURL: (config.AZUL_API_BASE_URL || "https://hmg.onlineapp.com.br/EDIv2_API_INTEGRACAO_Toolkit").replace(/\/+$/, ""),
       timeout: Number(config.AZUL_TIMEOUT_MS || 20000),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       maxRedirects: 0,
@@ -193,21 +193,32 @@ class AzulAdapter {
     if (deliveryType === "AEROPORTO" && !destinationBase)
       throw new Error("AZUL_BASE_DESTINO é obrigatória quando AZUL_TIPO_ENTREGA=AEROPORTO.");
 
+    const cubicWeightDivisor = Number(this.config.AZUL_PESO_CUBADO_DIVISOR || 6000);
+    if (!Number.isFinite(cubicWeightDivisor) || cubicWeightDivisor <= 0)
+      throw new Error("AZUL_PESO_CUBADO_DIVISOR deve ser maior que zero.");
+    const cubicWeight = input.itens.reduce((sum, item) => {
+      const d = item.dimensoes || {};
+      const itemVolumeCm3 = numberValue(d.altura) * 100 * numberValue(d.comprimento) * 100 * numberValue(d.largura) * 100;
+      return sum + (itemVolumeCm3 / cubicWeightDivisor) * Number(item.quantidade);
+    }, 0);
+
     const payload = {
       Token: token,
       BaseOrigem: String(this.config.AZUL_BASE_ORIGEM || "").trim(),
       CEPOrigem: origin,
+      BaseDestino: destinationBase,
       CEPDestino: destination,
+      PesoCubado: Number(cubicWeight.toFixed(3)),
       PesoReal: Number(weight.toFixed(3)),
       Volume: volumeCount,
       ValorTotal: Number(goodsValue.toFixed(2)),
       Pedido: String(input.pedidoNumero || ""),
+      SiglaServico: String(this.config.AZUL_SIGLA_SERVICO || "").trim(),
       TaxaColeta: String(this.config.AZUL_TAXA_COLETA || "false").toLowerCase() === "true",
       TipoEntrega: deliveryType === "AEROPORTO" ? "Aeroporto" : "Domicilio",
       Coleta: String(this.config.AZUL_COLETA || "false").toLowerCase() === "true",
       Itens: items,
     };
-    if (destinationBase) payload.BaseDestino = destinationBase;
     return payload;
   }
 
