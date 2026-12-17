@@ -154,6 +154,11 @@ app.get("/", (req, res) => {
     return res.sendFile(path.join(publicDirectory, "index.html"));
   return res.sendFile(path.join(publicDirectory, "login.html"));
 });
+app.get("/cotacao", (req, res) => {
+  if (webAuth.hasValidSession(req))
+    return res.sendFile(path.join(publicDirectory, "index.html"));
+  return res.sendFile(path.join(publicDirectory, "login.html"));
+});
 app.get("/login", (req, res) => {
   if (webAuth.hasValidSession(req)) return res.redirect("/");
   return res.sendFile(path.join(publicDirectory, "login.html"));
@@ -163,6 +168,9 @@ app.get("/styles.css", (_req, res) =>
 );
 app.get("/app.js", (_req, res) =>
   res.sendFile(path.join(publicDirectory, "app.js")),
+);
+app.get("/login.js", (_req, res) =>
+  res.sendFile(path.join(publicDirectory, "login.js")),
 );
 app.get("/api/transportadoras", requireWebSession, (_req, res) => {
   return res.json({ transportadoras: cotacaoService.listarTransportadoras() });

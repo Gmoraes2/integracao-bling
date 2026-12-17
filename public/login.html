@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Acesso | Comparador de fretes</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body class="login-page">
+    <main class="login-wrap">
+      <p class="eyebrow">OPERAÇÃO LOGÍSTICA</p>
+      <h1>Comparador de fretes</h1>
+      <form id="login-form" class="panel login-panel">
+        <h2>Acesso da equipe</h2>
+        <p class="muted">Entre com o usuário e a senha configurados no middleware.</p>
+        <label>Usuário<input name="usuario" autocomplete="username" required></label>
+        <label>Senha<input name="senha" type="password" autocomplete="current-password" required></label>
+        <button class="button primary" type="submit">Entrar</button>
+        <p id="login-message" class="message" role="status" hidden></p>
+      </form>
+    </main>
+    <script src="/login.js" defer></script>
+  </body>
+</html>
