@@ -45,6 +45,13 @@ function money(value) {
   return Number(value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
 
+function decimal(value, digits = 2) {
+  return Number(value || 0).toLocaleString("pt-BR", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+}
+
 function modalName(value) {
   return ({ RODOVIARIO: "Rodoviário", AEREO: "Aéreo", FLUVIAL: "Fluvial" })[value] || value || "Modal não informado";
 }
@@ -128,12 +135,22 @@ function renderSummary(quote) {
   heading.append(title, protocol);
   card.append(heading);
   const grid = element("div", "summary-grid");
+  const products = quote.resumo && Array.isArray(quote.resumo.itens)
+    ? quote.resumo.itens
+    : [];
+  const totalVolumeM3 = products.reduce((sum, product) => {
+    const d = product.dimensoesMetros || {};
+    const quantity = Number(product.quantidade) || 0;
+    const oneVolume = Number(d.comprimento) * Number(d.largura) * Number(d.altura);
+    return sum + (Number.isFinite(oneVolume) ? oneVolume * quantity : 0);
+  }, 0);
   const values = [
     ["Cliente", quote.clienteNome || (quote.resumo && quote.resumo.clienteNome) || "Não informado"],
     ["Destino", [quote.cepDestino, quote.ufDestino].filter(Boolean).join(" / ")],
     ["Peso total", Number(quote.pesoTotal).toLocaleString("pt-BR") + " kg"],
     ["Valor da mercadoria", money(quote.valorMercadoria)],
     ["Volumes", quote.resumo && quote.resumo.volumes != null ? quote.resumo.volumes : "—"],
+    ["Volumetria total", decimal(totalVolumeM3, 4) + " m³"],
   ];
   for (const [label, value] of values) {
     const item = element("div", "summary-item");
@@ -141,17 +158,24 @@ function renderSummary(quote) {
     grid.append(item);
   }
   card.append(grid);
-  if (quote.resumo && Array.isArray(quote.resumo.itens) && quote.resumo.itens.length) {
+  if (products.length) {
     const details = element("details", "items-details");
+    details.open = true;
     details.style.marginTop = "16px";
     const summary = element("summary", "", "Produtos e dimensões consultados");
     const list = element("div", "history-list");
     list.style.marginTop = "10px";
-    for (const product of quote.resumo.itens) {
+    for (const product of products) {
       const dimensions = product.dimensoesMetros || {};
+      const lengthCm = Number(dimensions.comprimento) * 100;
+      const widthCm = Number(dimensions.largura) * 100;
+      const heightCm = Number(dimensions.altura) * 100;
+      const volumeM3 = Number(dimensions.comprimento) * Number(dimensions.largura) * Number(dimensions.altura);
+      const quantity = Number(product.quantidade) || 0;
       const row = element("div", "history-row");
       row.append(element("span", "", product.sku + " · " + product.nome + " · qtd. " + product.quantidade));
-      row.append(element("span", "", "Peso " + product.pesoUnitario + " kg · " + dimensions.comprimento + " × " + dimensions.largura + " × " + dimensions.altura + " m"));
+      row.append(element("span", "", "Comprimento " + decimal(lengthCm) + " cm · Largura " + decimal(widthCm) + " cm · Altura " + decimal(heightCm) + " cm"));
+      row.append(element("span", "", "Peso unitário " + decimal(product.pesoUnitario, 3) + " kg · Volumetria " + decimal(volumeM3 * quantity, 4) + " m³ (" + quantity + " volume(s))"));
       list.append(row);
     }
     details.append(summary, list);
