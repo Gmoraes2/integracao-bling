@@ -37,8 +37,10 @@ function shouldQuoteOrder(order, config = process.env) {
 function dimension(value, unit) {
   const n = positive(value);
   if (!n) return null;
+  // A unidade configurada para esta integração prevalece sobre metadados
+  // inconsistentes/ausentes enviados pelo Bling para cada produto.
   const u = String(
-    unit || process.env.BLING_DIMENSION_UNIT || "cm",
+    process.env.BLING_DIMENSION_UNIT || unit || "cm",
   ).toLowerCase();
   if (["m", "metro", "metros"].includes(u)) return n;
   if (["mm", "milimetro", "milimetros"].includes(u)) return n / 1000;
