@@ -5,6 +5,7 @@ const { AzulAdapter, isAzulConfigured } = require("./azul");
 
 // Cada adaptador monta/normaliza cotação e converte o tracking para o
 // contrato comum usado por services/integracao.js.
+const { RodonavesAdapter, isRodonavesConfigured } = require("./rodonaves");
 const adapters = Object.create(null);
 
 function registerCarrier(code, definition) {
@@ -33,6 +34,12 @@ registerCarrier("azul", {
   quoteEnabled: true,
 });
 
+registerCarrier("rodonaves", {
+  displayName: "Rodonaves",
+  create: (config = process.env) => new RodonavesAdapter(config),
+  isConfigured: isRodonavesConfigured,
+  quoteEnabled: true,
+});
 function logisticsForOrder(order) {
   return (
     (order && order.transporte &&

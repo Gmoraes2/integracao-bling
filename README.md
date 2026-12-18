@@ -63,3 +63,24 @@ O `.env` usa `BRASPRESS_MODALS=R` por padrão. Pode-se informar `R,A` para dispo
 Para testar a Azul, defina `AZUL_AMBIENTE=homologacao`, preencha `AZUL_HOMOLOG_EMAIL`, `AZUL_HOMOLOG_SENHA` e `AZUL_CEP_ORIGEM` com os dados de homologação. A URL de homologação deve ser `https://hmg.onlineapp.com.br/EDIv2_API_INTEGRACAO_Toolkit`; a coleção Postman da Azul usa esse host e prefixo. `AZUL_API_BASE_URL` permite sobrescrever essa URL. O seletor aceita `homologacao` ou `producao`; as credenciais ficam separadas em `AZUL_PRODUCAO_EMAIL` e `AZUL_PRODUCAO_SENHA`. A cotação envia `PesoCubado` calculado com o divisor configurável `AZUL_PESO_CUBADO_DIVISOR` (padrão 6000), além de `SiglaServico` (opcional, em branco se não definida), campos presentes na coleção Postman. Confirme com a Azul se o divisor corresponde ao contrato de vocês antes de produção. A autenticação chama `POST /api/Autenticacao/AutenticarUsuario`; a cotação chama `POST /api/Cotacao/Enviar`. O adaptador envia dimensões em centímetros nos itens e o token no corpo. O tipo de entrega padrão é domicílio; para retirada no aeroporto, configure `AZUL_TIPO_ENTREGA=AEROPORTO` e `AZUL_BASE_DESTINO` com a unidade retornada por `LocalizarUnidades`. `AZUL_COLETA` e `AZUL_TAXA_COLETA` controlam os campos de coleta. A resposta fornece serviços como AMANHA/STANDARD, `Total`, `Prazo` e `ID_Cotacao`. O modal da Azul é aéreo; domicílio/aeroporto é tipo de entrega, não modal. O adaptador de cotação não ativa tracking Azul.
 
 Para acrescentar uma transportadora, crie um adaptador em `src/carriers/`, implemente `supportedQuoteModals()` e `quoteOptions(input, modais)` com opções normalizadas (`transportadora`, `servico`, `modal`, `valorFrete`, `prazoDias`, `protocoloTransportadora` e `raw`), e registre-o em `src/carriers/index.js` com `isConfigured()` e `quoteEnabled: true`. O serviço principal não precisa conhecer os detalhes HTTP da nova transportadora.
+
+## Rodonaves em produção
+
+Preencha o bloco Rodonaves no arquivo local .env:
+
+- RODONAVES_PRODUCAO_USUARIO: usuário de API fornecido pela Rodonaves.
+- RODONAVES_PRODUCAO_SENHA: senha de API fornecida pela Rodonaves.
+- RODONAVES_CEP_ORIGEM: CEP do local de saída, com 8 dígitos.
+- RODONAVES_DOCUMENTO_CONTRATANTE: CPF/CNPJ da conta contratante vinculada à tabela negociada.
+- RODONAVES_CONTATO_NOME: nome do responsável pela cotação.
+- RODONAVES_CONTATO_TELEFONE: telefone desse responsável com DDD.
+
+Após preencher todos os campos, execute docker compose up -d --build --force-recreate na pasta INTEGRACAO-BLING e recarregue a página. A opção Rodonaves / Rodoviário passa a aparecer no seletor já existente. As permissões de API para cotação e consulta de CEP precisam estar liberadas pela transportadora.
+
+O adaptador obtém tokens separados em https://dne-api.rte.com.br/token e https://quotation-apigateway.rte.com.br/token, reutiliza a validade informada e renova uma vez ao receber HTTP 401. Consulta as cidades por /api/cities/byzipcode e usa o Id devolvido em /api/v1/gera-cotacao. Cada solicitação gera uma cotação no sistema da Rodonaves. O protocolo retornado aparece no card, junto ao preço e ao prazo quando disponível; o protocolo COT continua identificando a comparação completa.
+
+As dimensões normalizadas em metros pelo comparador são convertidas para centímetros por volume. O peso é enviado em kg, e a quantidade de cada item determina AmountPackages. O adaptador aceita Value/ProtocolNumber e FreightValue/ProtocolId. Campos ausentes ou respostas inválidas produzem uma opção com erro, preservando as demais transportadoras no comparador.
+
+Validação local: npm ci --ignore-scripts e npm test executam testes do adaptador com transporte HTTP simulado. Esses testes não validam permissões, tabela comercial nem preços reais da conta. A instalação normal de produção continua seguindo o Dockerfile, que prepara better-sqlite3.
+
+Referências: https://dev.rodonaves.com.br/docs/autentica%C3%A7%C3%A3o, https://dev.rodonaves.com.br/reference/apicitiesbyzipcodeget e https://dev.rodonaves.com.br/reference/apiv1gera-cotacaopost-1.
