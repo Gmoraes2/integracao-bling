@@ -361,6 +361,10 @@ async function cotarPedido(pedido, requestedSelection) {
 
   freightInput.cepDestino = cep;
   freightInput.cnpjDestinatario = document;
+  freightInput.contatoTelefone = contact.telefone || contact.celular ||
+    contact.telefoneComercial || contact.telefoneResidencial ||
+    (contact.enderecoEntrega && contact.enderecoEntrega.telefone) || "";
+  freightInput.clienteNome = customerName(enrichedOrder, contact);
   freightInput.vlrMercadoria = Number(merchandiseValue.toFixed(2));
   freightInput.pedidoNumero = String(order.numero || order.numeroLoja || pedido).trim();
 

@@ -4,8 +4,7 @@ const axios = require("axios");
 const sessions = new WeakMap();
 const requiredKeys = [
   "RODONAVES_PRODUCAO_USUARIO", "RODONAVES_PRODUCAO_SENHA",
-  "RODONAVES_CEP_ORIGEM", "RODONAVES_DOCUMENTO_CONTRATANTE",
-  "RODONAVES_CONTATO_NOME", "RODONAVES_CONTATO_TELEFONE",
+  "RODONAVES_CEP_ORIGEM",
 ];
 const digits = (value) => String(value ?? "").replace(/\D/g, "");
 
@@ -134,7 +133,7 @@ class RodonavesAdapter {
 
   buildPayload(input) {
     if (!isRodonavesConfigured(this.config))
-      throw new Error("Preencha os seis campos RODONAVES no .env.");
+      throw new Error("Preencha usuário, senha e CEP de origem da Rodonaves no .env.");
     const totalPackages = positive(input.volumes, "Quantidade de volumes");
     if (!Number.isSafeInteger(totalPackages)) throw new Error("Quantidade de volumes inválida.");
     if (!Array.isArray(input.itens) || !input.itens.length)
@@ -154,15 +153,19 @@ class RodonavesAdapter {
     });
     if (packs.reduce((sum, pack) => sum + pack.AmountPackages, 0) !== totalPackages)
       throw new Error("A soma dos volumes dos itens difere do total do pedido.");
-    const phone = digits(this.config.RODONAVES_CONTATO_TELEFONE);
+    const phone = digits(input.contatoTelefone || this.config.RODONAVES_CONTATO_TELEFONE);
     if (phone.length < 10 || phone.length > 13)
-      throw new Error("RODONAVES_CONTATO_TELEFONE inválido. Informe DDD e número.");
+      throw new Error("Telefone de contato ausente ou inválido para a Rodonaves.");
+    const contractorDocument = this.config.RODONAVES_DOCUMENTO_CONTRATANTE ||
+      this.config.BRASPRESS_CNPJ_REMETENTE;
+    const contactName = String(input.clienteNome || this.config.RODONAVES_CONTATO_NOME || "").trim();
+    if (!contactName) throw new Error("Nome de contato ausente para a Rodonaves.");
     return {
       OriginZipCode: postalCode(this.config.RODONAVES_CEP_ORIGEM),
       DestinationZipCode: postalCode(input.cepDestino),
-      CustomerTaxIdRegistration: documentNumber(this.config.RODONAVES_DOCUMENTO_CONTRATANTE, "Documento contratante"),
+      CustomerTaxIdRegistration: documentNumber(contractorDocument, "Documento contratante"),
       ReceiverCpfcnp: documentNumber(input.cnpjDestinatario, "Documento destinatário"),
-      ContactName: String(this.config.RODONAVES_CONTATO_NOME).trim(),
+      ContactName: contactName,
       ContactPhoneNumber: phone,
       TotalPackages: totalPackages,
       TotalWeight: positive(input.peso, "Peso total"),

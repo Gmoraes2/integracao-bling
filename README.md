@@ -71,15 +71,15 @@ Preencha o bloco Rodonaves no arquivo local .env:
 - RODONAVES_PRODUCAO_USUARIO: usuário de API fornecido pela Rodonaves.
 - RODONAVES_PRODUCAO_SENHA: senha de API fornecida pela Rodonaves.
 - RODONAVES_CEP_ORIGEM: CEP do local de saída, com 8 dígitos.
-- RODONAVES_DOCUMENTO_CONTRATANTE: CPF/CNPJ da conta contratante vinculada à tabela negociada.
-- RODONAVES_CONTATO_NOME: nome do responsável pela cotação.
-- RODONAVES_CONTATO_TELEFONE: telefone desse responsável com DDD.
+- RODONAVES_DOCUMENTO_CONTRATANTE: opcional quando BRASPRESS_CNPJ_REMETENTE já contém o CNPJ contratante.
+- RODONAVES_CONTATO_NOME: opcional quando o nome do cliente estiver no pedido do Bling.
+- RODONAVES_CONTATO_TELEFONE: opcional quando o telefone estiver no contato/endereço do pedido do Bling.
 
 Após preencher todos os campos, execute docker compose up -d --build --force-recreate na pasta INTEGRACAO-BLING e recarregue a página. A opção Rodonaves / Rodoviário passa a aparecer no seletor já existente. As permissões de API para cotação e consulta de CEP precisam estar liberadas pela transportadora.
 
 O adaptador obtém tokens separados em https://dne-api.rte.com.br/token e https://quotation-apigateway.rte.com.br/token, reutiliza a validade informada e renova uma vez ao receber HTTP 401. Consulta as cidades por /api/cities/byzipcode e usa o Id devolvido em /api/v1/gera-cotacao. Cada solicitação gera uma cotação no sistema da Rodonaves. O protocolo retornado aparece no card, junto ao preço e ao prazo quando disponível; o protocolo COT continua identificando a comparação completa.
 
-As dimensões normalizadas em metros pelo comparador são convertidas para centímetros por volume. O peso é enviado em kg, e a quantidade de cada item determina AmountPackages. O adaptador aceita Value/ProtocolNumber e FreightValue/ProtocolId. Campos ausentes ou respostas inválidas produzem uma opção com erro, preservando as demais transportadoras no comparador.
+As dimensões normalizadas em metros pelo comparador usam BLING_DIMENSION_UNIT=cm para cadastros do Bling em centímetros. Cada adaptador converte essa medida para a unidade da sua API. A Braspress recebe a cubagem no formato próprio dela, enquanto Rodonaves e Azul recebem suas próprias estruturas em centímetros. O peso é enviado em kg, e a quantidade de cada item determina AmountPackages. O adaptador aceita Value/ProtocolNumber e FreightValue/ProtocolId. Campos ausentes ou respostas inválidas produzem uma opção com erro, preservando as demais transportadoras no comparador.
 
 Validação local: npm ci --ignore-scripts e npm test executam testes do adaptador com transporte HTTP simulado. Esses testes não validam permissões, tabela comercial nem preços reais da conta. A instalação normal de produção continua seguindo o Dockerfile, que prepara better-sqlite3.
 
